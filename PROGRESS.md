@@ -349,3 +349,17 @@
 - 저장된 시연 상태(`kkotsuni_scn_demo_snapshot`)는 다시 저장하지 않았다. 복구하면 이번 적용과 마이그레이션 005·006이 빠진다.
 
 - 2026-12-02 추가: 사용자 요청으로 이 상태(수주 출고지시 6건 포함, 출고지시 9·Note 5)를 `kkotsuni_scn_demo_snapshot`에 다시 저장. 저장본에 마이그레이션 005·006과 적용 데이터가 들어 있음을 확인.
+
+## 2026-12-02 — 운영 배포 9043a0a (사용자 요청)
+- VPS `/opt/pyoungchang-light-mes-releases/9043a0a`(git archive)로 새 릴리스 폴더를 만들고 `.env`·`compose.hostinger.yml`은 afa5ade에서 복사(이미지 태그만 변경). 이미지 `kkotsuni-mes:9043a0a` 빌드.
+- 운영 DB 백업 `/opt/pyoungchang-light-mes-backups/kkotsuni_db_before_9043a0a_20261202_144638.dump`(2.6MB, 28개 테이블) 후 마이그레이션 005·006 적용(추가만). 앱 컨테이너만 교체하고 nginx 게이트웨이는 reload. DB·게이트웨이 컨테이너는 재생성하지 않음.
+- 확인: https://srv1934103.hstgr.cloud:8514 `/api/health` ok, `/login` 200, 미로그인 화면 303, 앱 로그 오류 없음. 시연용 도구(prepare_demo_data·apply_current_forms)는 운영에서 실행하지 않음.
+- 되돌리기: afa5ade 폴더에서 `docker compose -p pyoungchang-light-mes-v2 -f compose.hostinger.yml up -d --no-deps app` 후 gateway `nginx -s reload`(005·006은 추가만이라 그대로 둬도 됨).
+
+## 2026-12-02 — 운영 DB 현행 양식 마스터 이관 (사용자 요청)
+
+- 범위: 시연 DB의 값 중 현행자료/종합 「4.참조」·4번→5번에서 나온 마스터만 (사용자 선택). 이관 전 값이 회사 파일 계산값과 같은지 대조함.
+- 백업: `/opt/pyoungchang-light-mes-backups/kkotsuni_db_before_masters_20261202_155713.dump`
+- 적용(운영 app 컨테이너에서 invoke, dry-run 확인 후 적용): 거래처 6곳 신규(ERP 코드 포함), 기존 3곳 ERP 코드 입력, 제품 30개 기본 단가·택배 품명, 단독 포장 1개(S-KK-0012-B20), 제품 별칭 601건. 작업노트 「현행 양식 마스터 이관」 기록.
+- 옮기지 않음: 시연용 가정 단가 230개, 공급자 정보 자리표시값·결재 기준액(system_setting), 시연 진행 데이터(명세서 354건·주문 상태·시연 계정·감사로그), 2번 발주서 6건 주문.
+- 확인: 운영 주문 RECEIVED 220 / SHIPPED 356, 출고지시·실적 그대로, `/api/health` ok. 거래처·제품 수정은 기존 동작상 감사로그를 남기지 않아 작업노트로 기록함.
