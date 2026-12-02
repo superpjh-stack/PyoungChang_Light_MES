@@ -40,7 +40,7 @@ def date_value(value):
 
 
 ALIASES = {
-    "customer_name": ["업체명", "업체", "거래처명"],
+    "customer_name": ["업체명", "업체명(공란)", "업체", "거래처명"],
     "customer_order_no": [
         "주문번호(사방넷)",
         "품목별 주문번호",
@@ -64,8 +64,9 @@ ALIASES = {
         "핸드폰",
         "연락처(핸폰)",
         "연락처(핸드폰)",
+        "수취인 전화번호",  # 1번 공통 발주서 E열 (MIG-30)
     ],
-    "phone2": ["수취인 전화번호", "수령인 전화번호", "수령인연락처", "연락처2", "연락처(2)", "수령자전화"],
+    "phone2": ["수취인 전화번호2", "수취인 전화번호", "수령인 전화번호", "수령인연락처", "연락처2", "연락처(2)", "수령자전화"],
     "delivery_address": [
         "수취인주소",
         "수취인 주소",
@@ -83,14 +84,22 @@ ALIASES = {
     "raw_product_name": ["제품명(거래처 표기)", "품목", "상품명", "상품명(병팔이상점)", "품명", "선택사항"],
     "quantity": ["주문수량", "수량", "판매개수", "박스 수량"],
     "unit_price": ["단가", "상품가격"],
-    "spec": ["규격"],
+    "spec": ["규격", "규격(공란)"],
     "unit": ["단위"],
-    "tracking_no": ["운송장번호", "송장번호", "송장번호(회신용)", "배송번호", "등기번호"],
+    "tracking_no": ["운송장번호", "송장번호", "송장번호(공란)", "송장번호(회신용)", "배송번호", "등기번호"],
     "delivery_status": ["배송진행 상태내역", "배송상태"],
     "note": ["배송메세지", "배송메시지", "배송시 요청사항", "배송위치/(출입정보)/(배송요청사항)", "메모", "사용자메모"],
     "box_code": ["박스코드", "박스 타입"],
     "freight": ["운임비", "총 운임"],
 }
+
+
+# Parcel logs (post-office lists) prove a delivery but are not orders: no order number, date or product quantity.
+EVIDENCE_FILES = ("택배 양식", "1012출고")
+
+
+def evidence_only(filename):
+    return any(mark in text(filename) for mark in EVIDENCE_FILES)
 
 
 def sheets(content, filename):

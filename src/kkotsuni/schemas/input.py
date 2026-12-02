@@ -16,7 +16,7 @@ NUMERIC = {
     "value",
     "limit",
 }
-BOOLEAN = {"approval_required", "is_default", "split_by_delivery_site", "success", "enabled"}
+BOOLEAN = {"approval_required", "is_default", "split_by_delivery_site", "split_by_order", "success", "enabled", "ship_alone"}
 
 
 def scalar_record(data):
