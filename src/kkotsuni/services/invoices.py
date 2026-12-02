@@ -6,6 +6,8 @@ from kkotsuni.db import repositories as repo
 from kkotsuni.services import orders
 from kkotsuni.services.common import day, js_round, number
 
+PARCEL = "택배"
+
 
 def get(db, no):
     hdr = repo.require(db, "invoice_hdr", "invoice_no", no, "거래명세서")
@@ -45,6 +47,9 @@ def preview(db, data):
     rows = db.q(query + " ORDER BY order_no", params)
     groups, excluded = {}, []
     split = data.get("split_by_delivery_site") in (True, "true", "on", "1", 1)
+    # MIG-29: a parcel (택배) order always gets its own statement, since each goes to a different recipient.
+    # Other orders stay one statement per customer and date unless split_by_order is chosen (MIG-28).
+    per_order = data.get("split_by_order") in (True, "true", "on", "1", 1)
     for order in rows:
         lines, failure = [], None
         for line in orders.get(db, order["order_no"])["lines"]:
@@ -96,7 +101,8 @@ def preview(db, data):
         if failure or not lines:
             excluded.append({"order_no": order["order_no"], "reason": failure or "주문 상세가 없습니다"})
             continue
-        key = (order["customer_code"], order["delivery_site_id"] if split else None)
+        own = per_order or (order["ship_method"] or "").strip() == PARCEL
+        key = (order["customer_code"], order["delivery_site_id"] if split else None, order["order_no"] if own else None)
         group = groups.setdefault(
             key,
             {
@@ -244,6 +250,24 @@ def supplier(db):
     result = {k: stored.get(k, "") for k in SUPPLIER_FIELDS}
     result["supplier_name"] = result["supplier_name"] or "평창꽃순이김치"
     return result
+
+
+def demo_notice(db):
+    """Shown on every screen and statement PDF while assumed (not company-confirmed) values are in use."""
+    row = repo.get(db, "system_setting", "key", "DEMO_NOTICE")
+    return (row or {}).get("value") or ""
+
+
+def set_demo_notice(db, value):
+    text = str(value or "").strip()
+    if len(text) > 200:
+        raise BusinessError("안내 문구는 200자 이하로 입력하세요")
+    db.x(
+        """INSERT INTO system_setting(key,value) VALUES ('DEMO_NOTICE',%s)
+           ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value""",
+        (text,),
+    )
+    return text
 
 
 def set_supplier(db, data):

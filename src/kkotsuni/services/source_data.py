@@ -202,6 +202,8 @@ def apply_record(db, record):
     if result["errors"]:
         raise BusinessError(result["errors"][0]["message"])
     no = result["orders"][0]
+    if v.get("phone2") and v.get("phone2") != v.get("receiver_phone"):
+        db.x("UPDATE order_hdr SET receiver_phone2=%s WHERE order_no=%s", (v["phone2"], no))
     # Imported shipments are evidence, not instructions to generate new
     # deliveries or to assert product-level fulfillment from parcel counts.
     if v.get("tracking_no"):

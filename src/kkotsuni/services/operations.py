@@ -11,7 +11,7 @@ from kkotsuni.app.rbac import require_action, require_screen, require_write
 from kkotsuni.db import repositories as repo
 from kkotsuni.integrations import excel, invoice_pdf
 from kkotsuni.schemas.input import scalar_record
-from kkotsuni.services import accounts, erp, invoices, masters, matching, notes, orders, reporting, shipping
+from kkotsuni.services import accounts, erp, invoices, masters, matching, notes, orders, parcels, reporting, shipping
 from kkotsuni.services.common import audit, day, required
 
 
@@ -69,7 +69,14 @@ def invoke(db, method, path, data=None, query=None, user=None):
         raise BusinessError("요청 본문은 객체 또는 배열이어야 합니다", 422)
     if isinstance(body, list) and op.path not in ("/product-aliases/bulk", "/erp-sync/{kind}"):
         raise BusinessError("요청 본문은 객체여야 합니다", 422)
-    if op.path not in ("/orders/upload/preview", "/orders/upload/commit", "/product-aliases/bulk", "/erp-sync/{kind}"):
+    if op.path not in (
+        "/orders/upload/preview",
+        "/orders/upload/commit",
+        "/product-aliases/bulk",
+        "/erp-sync/{kind}",
+        "/master-upload",
+        "/parcels/tracking",
+    ):
         scalar_record(body)
     try:
         with db.tx():
@@ -103,11 +110,7 @@ def master_routes(path, table, key):
 
     @operation("GET", path)
     def lists(db, data, query, user):
-        if table == "customer" and query.get("missingErpMapping") == "true":
-            return db.q(
-                "SELECT * FROM customer WHERE erp_customer_code IS NULL OR erp_customer_code='' ORDER BY customer_code"
-            )
-        return repo.listing(db, table, order=key)
+        return masters.listing(db, table, query)
 
     @operation("POST", path, 201)
     def create(db, data, query, user):
@@ -231,7 +234,7 @@ def use_alias(db, data, query, user, ident):
 
 @operation("GET", "/mapping-queue")
 def pending(db, data, query, user):
-    return matching.pending(db)
+    return matching.pending(db, query)
 
 
 @operation("POST", "/mapping-queue/resolve")
@@ -330,6 +333,14 @@ def order_history(db, data, query, user, no):
 @operation("GET", "/orders/{no}/validate")
 def order_validate(db, data, query, user, no):
     return orders.validate(db, no)
+
+
+@operation("POST", "/orders/confirm-bulk")
+def order_confirm_bulk(db, data, query, user):
+    result = orders.confirm_bulk(db, data, actor(user, data))
+    audit(db, "ORDER", "BULK", "ORDER_CONFIRM_BULK", user,
+          f"확정 {result['confirmedCount']}건, 보류 {result['errorCount']}건")
+    return result
 
 
 @operation("POST", "/orders/{no}/confirm")
@@ -491,7 +502,47 @@ def erp_batch(db, data, query, user):
 
 @operation("GET", "/invoices/{no}/erp/import-file")
 def erp_file(db, data, query, user, no):
-    return Download(erp.csv_file(db, no), f"{no}_erp_import.csv", "text/csv; charset=utf-8")
+    charset = "cp949" if erp.export_format(db)["erp_encoding"] == "cp949" else "utf-8"
+    return Download(erp.csv_file(db, no), f"{no}_erp_import.csv", f"text/csv; charset={charset}")
+
+
+@operation("GET", "/invoices/erp/sales-input")
+def erp_sales_day(db, data, query, user):
+    date = query.get("invoice_date")
+    return xlsx(erp.sales_input(db, invoice_date=date), f"ERP판매입력_{date}.xlsx")
+
+
+@operation("GET", "/invoices/{no}/erp/sales-input")
+def erp_sales_one(db, data, query, user, no):
+    return xlsx(erp.sales_input(db, invoice_no=no), f"{no}_ERP판매입력.xlsx")
+
+
+@operation("GET", "/parcels/postal")
+def parcel_rows(db, data, query, user):
+    required(query, "ship_date")
+    return parcels.postal(db, query["ship_date"])
+
+
+@operation("GET", "/parcels/postal-file")
+def parcel_file(db, data, query, user):
+    required(query, "ship_date")
+    return xlsx(parcels.postal_workbook(db, query["ship_date"]), f"우체국_송장출력_{query['ship_date']}.xlsx")
+
+
+@operation("POST", "/parcels/tracking", 201, role="OPERATOR")
+def parcel_tracking(db, data, query, user):
+    content, filename = data.get("file"), str(data.get("filename") or "")
+    if not isinstance(content, (bytes, bytearray)):
+        raise BusinessError("송장번호가 입력된 우체국 양식 파일이 필요합니다")
+    result = parcels.register_tracking(db, bytes(content), filename, actor(user, data))
+    audit(db, "PARCEL", filename[:100], "TRACKING_IMPORT", user, f"등록 {result['registered']}건, 건너뜀 {len(result['skipped'])}건")
+    return result
+
+
+@operation("GET", "/orders/{no}/parcels")
+def order_parcels(db, data, query, user, no):
+    repo.require(db, "order_hdr", "order_no", no, "주문")
+    return parcels.for_order(db, no)
 
 
 @operation("GET", "/invoices/{no}/export")
@@ -544,7 +595,9 @@ def invoice_export(db, data, query, user, no):
 @operation("GET", "/invoices/{no}/pdf")
 def invoice_pdf_file(db, data, query, user, no):
     return Download(
-        invoice_pdf.pdf(invoices.get(db, no), invoices.supplier(db)), f"{no}_거래명세서.pdf", "application/pdf"
+        invoice_pdf.pdf(invoices.get(db, no), {**invoices.supplier(db), "demo_notice": invoices.demo_notice(db)}),
+        f"{no}_거래명세서.pdf",
+        "application/pdf",
     )
 
 
@@ -567,6 +620,44 @@ def supplier(db, data, query, user):
 def set_supplier(db, data, query, user):
     result = invoices.set_supplier(db, data)
     audit(db, "SYSTEM_SETTING", "SUPPLIER", "UPDATE", user, "거래명세서 공급자 정보 변경")
+    return result
+
+
+@operation("GET", "/settings/demo-notice")
+def demo_notice(db, data, query, user):
+    return {"demo_notice": invoices.demo_notice(db)}
+
+
+@operation("PUT", "/settings/demo-notice", role="ADMIN")
+def set_demo_notice(db, data, query, user):
+    result = {"demo_notice": invoices.set_demo_notice(db, data.get("demo_notice"))}
+    audit(db, "SYSTEM_SETTING", "DEMO_NOTICE", "UPDATE", user, result["demo_notice"] or "안내 해제")
+    return result
+
+
+@operation("GET", "/settings/erp-format")
+def erp_format(db, data, query, user):
+    return erp.export_format(db)
+
+
+@operation("PUT", "/settings/erp-format", role="ADMIN")
+def set_erp_format(db, data, query, user):
+    result = erp.set_export_format(db, data)
+    audit(db, "SYSTEM_SETTING", "ERP_EXPORT_FORMAT", "UPDATE", user, f"{result['erp_encoding']} · {result['erp_date_format']}")
+    return result
+
+
+@operation("POST", "/master-upload", role="ADMIN")
+def master_upload_file(db, data, query, user):
+    from kkotsuni.services import master_upload
+
+    apply = data.get("apply") in (True, "true", "on", "1", 1)
+    result = master_upload.run(db, excel.master_sheets(data.get("file")), apply)
+    if apply:
+        audit(
+            db, "MASTER_UPLOAD", data.get("filename") or "xlsx", "MASTER_UPLOAD", user,
+            ", ".join(f"{s['sheet']} 신규 {s['createdCount']}·변경 {s['updatedCount']}·오류 {s['errorCount']}" for s in result["sheets"]),
+        )
     return result
 
 

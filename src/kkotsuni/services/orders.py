@@ -258,3 +258,25 @@ def confirm(db, no, actor=None):
         raise BusinessError("검증 실패로 확정할 수 없습니다", 422, validation)
     change_status(db, no, "CONFIRMED", actor)
     return {**get(db, no), "warnings": validation["warnings"]}
+
+
+def confirm_bulk(db, data, actor=None):
+    """Confirm every RECEIVED order that passes validation; the rest stay RECEIVED with their reason."""
+    query, params = "SELECT order_no FROM order_hdr WHERE status='RECEIVED'", []
+    if data.get("customer_code"):
+        query += " AND customer_code=%s"
+        params.append(data["customer_code"])
+    if data.get("ship_due_date"):
+        query += " AND ship_due_date=%s"
+        params.append(day(data["ship_due_date"], "ship_due_date(출고예정일)"))
+    confirmed, errors = [], []
+    for row in db.q(query + " ORDER BY order_no", params):
+        try:
+            with db.tx():
+                confirm(db, row["order_no"], actor)
+            confirmed.append(row["order_no"])
+        except BusinessError as exc:
+            failed = (getattr(exc, "details", None) or {}).get("errors") or []
+            reason = "; ".join(str(e.get("reason", e)) if isinstance(e, dict) else str(e) for e in failed)
+            errors.append({"order_no": row["order_no"], "reason": reason or str(exc)})
+    return {"confirmedCount": len(confirmed), "errorCount": len(errors), "errors": errors, "orderNos": confirmed}

@@ -265,3 +265,31 @@ def test_mapping_prefilled_name_order_edit_and_csv_sync(client):
     )
     assert sync.status_code == 303, sync.text
     assert client.get("/api/customers/C1").json()["erp_customer_code"] == "ERP-C1"
+
+
+def test_order_list_shows_ten_per_page_with_pager_and_bulk_confirm_below(client, db):
+    from kkotsuni.db.repositories import insert
+
+    insert(db, "customer", {"customer_code": "C", "name": "테스트 거래처"})
+    insert(db, "customer", {"customer_code": "D", "name": "다른 거래처"})
+    for i in range(1, 24):
+        insert(db, "order_hdr", {"order_no": f"O{i:03d}", "customer_code": "C" if i <= 21 else "D",
+                                 "order_date": "2026-10-01", "ship_due_date": "2026-10-02"})
+
+    def shown(text):
+        return [f"O{i:03d}" for i in range(1, 24) if f"/orders/O{i:03d}" in text]
+
+    first = client.get("/orders").text
+    assert shown(first) == [f"O{i:03d}" for i in range(14, 24)]  # newest ten
+    assert "전체 23건 중 1–10 · 1 / 3쪽" in first and 'href="/orders?page=2"' in first
+    assert first.index("조회 내역") < first.index("쪽 이동") < first.index("접수 수주 일괄 확정")
+    last = client.get("/orders?page=3").text
+    assert shown(last) == ["O001", "O002", "O003"] and "전체 23건 중 21–23 · 3 / 3쪽" in last
+    assert 'href="/orders?page=2"' in last and 'href="/orders?page=4"' not in last
+    filtered = client.get("/orders?customer_code=C&page=2").text
+    assert shown(filtered) == [f"O{i:03d}" for i in range(2, 12)] and "전체 21건 중 11–20 · 2 / 3쪽" in filtered
+    assert 'href="/orders?customer_code=C&amp;page=3"' in filtered
+    assert "/downloads/orders/export?customer_code=C" in filtered
+    for odd in ("0", "99", "abc"):
+        assert client.get(f"/orders?page={odd}").status_code == 200
+    assert "전체 0건 중 0–0 · 1 / 1쪽" in client.get("/orders?status=SHIPPED").text

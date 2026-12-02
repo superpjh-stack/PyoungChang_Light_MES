@@ -27,6 +27,10 @@
 | perf.orderUpload | test_performance.test_upload_1000_rows_within_five_minutes | 메모리 별도 프로파일링 미실행 |
 | perf.shipInvoiceGeneration | test_performance.test_generate_400_orders_within_thirty_seconds | 메모리 별도 프로파일링 미실행 |
 
+MIG-30 업무분석 흐름: `tests/test_parcels_erp.py` — 합배송 규칙(5번 예시 6행→8행), 우체국 양식 열·행과 송장번호 회신(재등록·빈 번호·권한), ERP 판매입력 머리글·고정 코드·6줄 368,000원, ERP 코드 누락 422, 1번 공통 발주서 가져오기(전화번호 2개·날짜 보완).
+
+MIG-31 현행 양식 적용: `tests/test_current_forms.py` — 「4.참조」·「1.파일입력」·「2.발주서」 읽기, 단독 포장 추론(4번→5번), 충돌 행 별칭 제외, 적용 후 5번·「1.파일입력」 대조 일치, 재실행 시 수주·별칭 중복 없음.
+
 추가한 PostgreSQL 전용 검증: 동시 주문 채번, 동시 출고 생성 중복 배분 방지, 동시 명세서 생성 중복 청구 방지. 테스트는 장벽으로 동시에 HTTP 요청을 시작한다. 각 요청의 DB 연결은 앱 연결 의존성에서 독립적으로 생성되어야 한다.
 
 의도적 계약 차이: GET 별칭 매칭은 조회만 수행하며 사용횟수를 증가시키거나 정규화 별칭을 새로 만들지 않는다. 명시적 POST 사용 기록은 유지한다. 업로드 commit은 클라이언트의 valid 표기를 신뢰하지 않고 각 행을 다시 검사하며 실패한 주문 그룹 전체를 되돌린다. 일반 업무 입력 오류는 400, 기존 주문 확정/명세서 정합성 오류는 422, 잘못된 JSON은 FastAPI 422로 검사한다.
@@ -62,3 +66,13 @@ uv run pytest tests/test_api.py tests/test_workflow.py tests/test_legacy_cases.p
 2026-11-13 MIG-24: `test_one_missing_date_is_filled_and_parcel_logs_are_evidence_only` 추가 — 주문일/출고예정일 한쪽 보완과 비고 표시, 둘 다 없으면 검토 유지, 송장 이력 파일은 수주를 만들지 않고 송장번호 일치 시 연결·불일치 시 범위 제외. `make gate`: ruff 통과, 계약 74건, 테스트 140건 통과. `tools/curate_real_data.py`는 로컬 DB에서 dry-run과 실제 적용 결과가 같은 것을 확인했다.
 
 2026-11-14 MIG-25: `test_dashboard_default_window_falls_back_to_latest_order_period` 추가 — 기준일 미지정·기본 기간 수주 0건일 때 최근 수주일로 기준일 이동과 안내 문구, 취소 수주 제외, 출고 지연은 오늘 기준 유지, 기준일 지정 시와 기간 내 수주가 있을 때는 이동 없음. `make gate`: ruff 통과, 계약 74건, 테스트 141건 통과.
+
+2026-11-14 MIG-26: `tests/test_demo_data.py` 2건 추가 — 규격 중량 해석, 시연 준비 도구의 dry-run 무변경, 가정 단가·면세·포장 입수 입력, 중량 없는 제품 제외, 보류/초안 지정, 승인·발행과 PDF 응답, 주문 단가 불변, Note 기록, 재실행 시 명세서·단가 중복 생성 없음.
+
+2026-11-14 MIG-27: `tests/test_demo_data.py`에 3건 추가 — 일괄 확정(거래처 범위, 미매핑 수주는 접수 유지와 사유 반환, 상태 이력 기록, VIEWER 403, 주문 관리 화면의 버튼), 시연용 안내(화면 4곳과 명세서 PDF 표시, OPERATOR 변경 403, 비우면 사라짐), 시연 저장·복구 도구의 실행 거부 조건. `make gate`: ruff 통과, 계약 74건(업무 기능 76개), 테스트 146건 통과.
+
+2026-11-14 주문 관리 쪽 나눔: `test_order_list_shows_ten_per_page_with_pager_and_bulk_confirm_below` 추가 — 최신순 10건, 건수·쪽 표시, 이전/다음 링크, 필터 유지, Excel은 필터만 전달, 범위를 벗어난 쪽 번호, 결과 0건, 일괄 확정 양식이 목록 아래에 오는 순서. `make gate`: 테스트 147건 통과.
+
+2026-11-15 MIG-28: `tests/test_review_round2.py` 6건 추가 — 제품·매핑·명세서 품목의 쪽 나눔과 검색(와일드카드 문자는 글자 그대로), 매핑 확정 양식 수, 인쇄 화면은 전체 줄 유지 / 양식 일괄 등록의 미리보기 무변경·반영·재실행 시 변경 없음·빈칸 유지·M1 샘플 열 미사용·M2 미등록·오류에 행 내용 미포함·OPERATOR 403·감사 로그 / 설정 화면에서의 업로드와 처리 결과 표시 / 수주별 분리 미리보기·생성과 금액 / ERP 양식 설정(열·cp949·날짜), 잘못된 항목·인코딩 거부, 기본값 복귀 시 기존 파일과 동일, OPERATOR 403 / 검토 대기 목록(VIEWER 403, 사유별 건수·필터), 보완 실패 시 행 화면 유지와 남은 사유, 보완 후 수주 등록, 검토 종료(사유 필수·범위 제외·감사 로그·재종료 409). `make gate`: ruff 통과, 계약 74건(업무 기능 79개), 테스트 153건 통과.
+
+2026-11-15 MIG-29: `test_parcel_orders_always_get_one_statement_each` 추가 — 택배 수주 2건은 각각 1장, 택배가 아닌 2건은 1장으로 묶임, 금액 합계. `make gate`: 테스트 154건 통과.

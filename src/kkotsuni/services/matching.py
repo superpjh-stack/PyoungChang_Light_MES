@@ -97,11 +97,23 @@ def match(db, customer_code, raw_name, record=False):
     }
 
 
-def pending(db):
-    return db.q("""SELECT o.customer_code,d.raw_product_name,COUNT(*) AS line_count,
+def pending(db, query=None):
+    query = query or {}
+    conditions, params = "", []
+    if query.get("customer_code"):
+        conditions += " AND o.customer_code=%s"
+        params.append(query["customer_code"])
+    if query.get("q"):
+        conditions += " AND position(lower(%s) in lower(d.raw_product_name))>0"
+        params.append(str(query["q"]))
+    return db.q(
+        """SELECT o.customer_code,d.raw_product_name,COUNT(*) AS line_count,
        array_agg(DISTINCT d.order_no ORDER BY d.order_no) AS order_nos FROM order_dtl d
-       JOIN order_hdr o ON o.order_no=d.order_no WHERE d.product_code IS NULL
-       GROUP BY o.customer_code,d.raw_product_name ORDER BY line_count DESC,o.customer_code""")
+       JOIN order_hdr o ON o.order_no=d.order_no WHERE d.product_code IS NULL"""
+        + conditions
+        + " GROUP BY o.customer_code,d.raw_product_name ORDER BY line_count DESC,o.customer_code,d.raw_product_name",
+        params,
+    )
 
 
 def resolve(db, data):

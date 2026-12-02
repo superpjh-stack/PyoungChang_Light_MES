@@ -115,6 +115,54 @@ def parse(content):
         raise BusinessError("올바른 XLSX 파일이 아닙니다")
 
 
+def master_sheets(content):
+    """Rows of the M1~M6 sheets of the request-data workbook, keyed by sheet prefix (MIG-28).
+
+    The first row of each sheet is the header; other sheets (orders, source rows) are not read.
+    """
+    if not content or len(content) > 20 * 1024 * 1024:
+        raise BusinessError("20MB 이하의 Excel 파일이 필요합니다", 413 if content else 400)
+    try:
+        with ZipFile(BytesIO(content)) as archive:
+            if sum(i.file_size for i in archive.infolist()) > 100 * 1024 * 1024:
+                raise BusinessError("압축 해제 크기가 너무 큰 Excel 파일입니다", 413)
+        wb = load_workbook(BytesIO(content), read_only=True, data_only=True)
+        try:
+            sheets = {}
+            for ws in wb.worksheets:
+                prefix = ws.title.split("_")[0].strip().upper()
+                if prefix not in ("M1", "M2", "M3", "M4", "M5", "M6"):
+                    continue
+                iterator = ws.iter_rows(values_only=True)
+                headers = [str(h).strip() if h is not None else "" for h in next(iterator, ())]
+                rows = []
+                for idx, cells in enumerate(iterator, 2):
+                    if idx > 10002:
+                        raise BusinessError("한 시트에 10,000행까지 올릴 수 있습니다", 413)
+                    values = {}
+                    for header, value in zip(headers, cells):
+                        if isinstance(value, (datetime, date)):
+                            value = value.strftime("%Y-%m-%d")
+                        elif isinstance(value, float) and value == int(value):
+                            value = str(int(value))
+                        elif value is not None:
+                            value = str(value).strip()
+                        if header and value not in (None, ""):
+                            values[header] = value
+                    if values:
+                        rows.append({"rowNumber": idx, "values": values})
+                sheets[prefix] = {"title": ws.title, "rows": rows}
+            if not sheets:
+                raise BusinessError("M1~M6 시트가 없습니다. 요청 데이터 양식 파일을 올려 주세요")
+            return sheets
+        finally:
+            wb.close()
+    except BusinessError:
+        raise
+    except (BadZipFile, KeyError, ValueError, IndexError, OSError):
+        raise BusinessError("올바른 XLSX 파일이 아닙니다")
+
+
 def document_workbook(title_row, metadata_row, headers, rows, title):
     content = workbook(headers, rows, title)
     wb = load_workbook(BytesIO(content))

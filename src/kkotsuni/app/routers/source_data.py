@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from kkotsuni.app.dependencies import get_db
 from kkotsuni.app.errors import BusinessError
-from kkotsuni.app.http import check_csrf
+from kkotsuni.app.http import check_csrf, saved
 from kkotsuni.app.rbac import get_user, require_action
 from kkotsuni.app.templating import render
 from kkotsuni.db import repositories as repo
@@ -61,6 +61,59 @@ def summary(request: Request, db: DB):
     return source_data.summary(db)
 
 
+REVIEW_PAGE = 20
+# What each review reason needs from the person checking it (shown on the review list and the row screen).
+GUIDES = [
+    ("주문일 확인 필요", "원본에 주문일이 없습니다. 발주서·송장에서 확인한 날짜를 넣으세요."),
+    ("출고예정일 확인 필요", "원본에 출고예정일이 없습니다. 실제 출고(예정)일을 넣으세요."),
+    ("박스 수량", "택배 박스 수가 적혀 있습니다. 제품 수량을 확인해 넣고 수량 기준을 '제품'으로 바꾸세요."),
+    ("복수 품목·세트", "한 행에 여러 제품이 적혀 있습니다. 제품 하나와 그 수량만 남겨 등록하고 나머지 제품은 주문 업로드로 추가하거나, 제품별로 나눈 원본을 다시 올리세요."),
+    ("제품 수량 확인 필요", "수량이 1 이상의 정수가 아닙니다. 제품 수량을 숫자로 넣으세요."),
+    ("거래처 확인 필요", "거래처명이 없습니다. 거래처 마스터의 이름과 같게 넣으세요."),
+]
+
+
+def guides(issue):
+    return [text for token, text in GUIDES if token in (issue or "")]
+
+
+@router.get("/source-data/review")
+def review(request: Request, db: DB, page: int = 1, issue: str = ""):
+    """Every row still waiting for a person, across files (MIG-28)."""
+    user = account(request, db)
+    rows = db.q(
+        """SELECT r.id,r.file_id,f.filename,r.sheet,r.row_number,r.kind,r.issue,
+                  r.payload->>'customer_name' AS customer_name,r.payload->>'raw_product_name' AS raw_product_name,
+                  r.payload->>'quantity' AS quantity,r.payload->>'quantity_kind' AS quantity_kind
+           FROM source_record r JOIN source_file f ON f.id=r.file_id
+           WHERE r.status='검토 필요' AND r.kind<>'품목' ORDER BY r.issue,r.id"""
+    )
+    counts = {}
+    for row in rows:
+        for token in filter(None, (t.strip() for t in (row["issue"] or "사유 없음").split(";"))):
+            counts[token] = counts.get(token, 0) + 1
+    shown = [r for r in rows if not issue or issue in (r["issue"] or "사유 없음")]
+    pages = max((len(shown) + REVIEW_PAGE - 1) // REVIEW_PAGE, 1)
+    page = min(max(page, 1), pages)
+    return render(
+        request,
+        "source_data.html",
+        {
+            "title": "원본 자료 검토 대기",
+            "current_user": user,
+            "current_path": "/source-data",
+            "reviews": shown[(page - 1) * REVIEW_PAGE : page * REVIEW_PAGE],
+            "review_total": len(shown),
+            "review_all": len(rows),
+            "issue_counts": sorted(counts.items(), key=lambda item: -item[1]),
+            "issue": issue,
+            "page": page,
+            "pages": pages,
+            "guide_for": guides,
+        },
+    )
+
+
 @router.get("/source-data/{ident}/original")
 def original(ident: int, request: Request, db: DB):
     account(request, db)
@@ -105,7 +158,11 @@ def detail(ident: int, request: Request, db: DB, page: int = 1, status: str = ""
 def edit(ident: int, request: Request, db: DB):
     user = account(request, db)
     row = repo.require(db, "source_record", "id", ident)
-    return render(request, "source_data.html", {"title": "원본 행 확인", "current_user": user, "record": row})
+    return render(
+        request,
+        "source_data.html",
+        {"title": "원본 행 확인", "current_user": user, "current_path": "/source-data", "record": row, "guides": guides(row["issue"])},
+    )
 
 
 @router.post("/source-data/rows/{ident}/edit")
@@ -139,10 +196,43 @@ async def save(ident: int, request: Request, db: DB):
                 "INSERT INTO audit_log(entity_type,entity_id,action,user_id) VALUES ('SOURCE_RECORD',%s,'REVIEW',%s)",
                 (str(ident), get_user(request, db)["user_id"]),
             )
-            return row["file_id"]
+            return db.one("SELECT status,issue,order_no FROM source_record WHERE id=%s", (ident,))
 
-    file_id = await run_in_threadpool(update)
-    return RedirectResponse(f"/source-data/{file_id}", status_code=303)
+    after = await run_in_threadpool(update)
+    if after["status"] == "검토 필요":
+        # Still not registrable: stay on the row and say what remains.
+        return saved(request, f"/source-data/rows/{ident}/edit", "아직 등록되지 않았습니다: " + (after["issue"] or "확인 필요"))
+    return saved(
+        request,
+        "/source-data/review",
+        f"수주 {after['order_no']}(으)로 등록했습니다." if after["status"] == "등록" else f"처리했습니다: {after['status']}",
+    )
+
+
+@router.post("/source-data/rows/{ident}/close")
+async def close(ident: int, request: Request, db: DB):
+    """End the review of a row that will not become an order; the row and its reason are kept."""
+    await run_in_threadpool(account, request, db)
+    form = await request.form()
+    check_csrf(request, form.get("_csrf"))
+    reason = str(form.get("reason") or "").strip()
+    if not reason or len(reason) > 200:
+        raise BusinessError("검토 종료 사유를 200자 이내로 입력하세요")
+
+    def update():
+        with db.tx():
+            db.lock("source:import")
+            row = repo.require(db, "source_record", "id", ident, lock=True)
+            if row["status"] != "검토 필요" or row["kind"] == "품목":
+                raise BusinessError("검토 중인 업무자료만 종료할 수 있습니다", 409)
+            db.x("UPDATE source_record SET status='범위 제외',issue=%s WHERE id=%s", ("검토 종료: " + reason, ident))
+            db.x(
+                "INSERT INTO audit_log(entity_type,entity_id,action,user_id,detail) VALUES ('SOURCE_RECORD',%s,'REVIEW_CLOSE',%s,%s)",
+                (str(ident), get_user(request, db)["user_id"], reason),
+            )
+
+    await run_in_threadpool(update)
+    return saved(request, "/source-data/review", "검토를 종료했습니다. 행은 '범위 제외'로 남습니다.")
 
 
 @router.get("/source-data/{ident}/postal.xlsx")

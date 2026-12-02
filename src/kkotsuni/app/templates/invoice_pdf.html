@@ -101,6 +101,7 @@ body { margin: 0; font-family: 'NanumGothic','Nanum Gothic','Noto Sans CJK KR','
   <th>세액</th><td>{{ d.tax_amount|money }}</td>
   <th>합계</th><td class="grand">₩{{ d.total_amount|money }}</td>
 </tr></tbody></table>
+{% if supplier.demo_notice %}<p style="margin:10px 0 0;color:#b42318;font-weight:700">※ {{ supplier.demo_notice }}</p>{% endif %}
 <div class="foot">
   <p>위 금액을 거래명세서로 제출합니다.{% if has_exempt %} (면세) 표시 품목은 부가가치세가 없습니다.{% endif %}<br>비고란은 원 주문번호입니다.</p>
   <table class="sign"><tbody><tr><th>인수자</th><td>(인)</td></tr></tbody></table>

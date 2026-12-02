@@ -6,7 +6,7 @@ import json
 import secrets
 import time
 from typing import Annotated
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.responses import Response
@@ -19,6 +19,7 @@ from kkotsuni.services.invoices import SUPPLIER_FIELDS
 from kkotsuni.services.operations import invoke
 
 router = APIRouter()
+PAGE_SIZE = 10
 NUMBERS = {
     "pack_size",
     "default_price",
@@ -29,12 +30,16 @@ NUMBERS = {
     "delivery_site_id",
     "value",
 }
-BOOLS = {"approval_required", "split_by_delivery_site", "success", "enabled"}
+BOOLS = {"approval_required", "split_by_delivery_site", "split_by_order", "success", "enabled", "ship_alone"}
 OPTIONS = {
     "role": ["VIEWER", "OPERATOR", "ADMIN"],
     "tax_type": ["TAXABLE", "EXEMPT"],
     "approval_required": ["false", "true"],
+    "ship_alone": ["false", "true"],
     "split_by_delivery_site": ["false", "true"],
+    "split_by_order": ["false", "true"],
+    "erp_encoding": ["utf-8", "utf-8-sig", "cp949"],
+    "erp_date_format": ["YYYY-MM-DD", "YYYYMMDD", "YYYY/MM/DD"],
     "success": ["true", "false"],
     "enabled": ["true", "false"],
 }
@@ -85,12 +90,34 @@ def page_context(request, db, path, query=None):
     def section(title, data):
         ctx["sections"].append({"title": title, "data": data})
 
+    def paged(title, rows, param="page"):
+        """Show PAGE_SIZE rows of a list; the other query values stay in the pager links. Returns the shown rows."""
+        criteria = {k: v for k, v in query.items() if k != param}
+        pages = max((len(rows) + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+        try:
+            number = min(max(int(query.get(param) or 1), 1), pages)
+        except ValueError:
+            number = 1
+        start = (number - 1) * PAGE_SIZE
+        shown = rows[start : start + PAGE_SIZE]
+        section(title, shown)
+        ctx["sections"][-1]["pager"] = {
+            "page": number,
+            "pages": pages,
+            "total": len(rows),
+            "first": start + 1 if rows else 0,
+            "last": min(start + PAGE_SIZE, len(rows)),
+            "base": path + "?" + urlencode(criteria) + ("&" if criteria else "") + param + "=",
+        }
+        return shown
+
     def add(title, api, fields="", values=None, method="POST", hidden=None):
         ctx["forms"].append(form(title, api, fields, values, method, hidden))
 
     def link(title, href):
         ctx["links"].append((title, href))
 
+    ctx["demo_notice"] = read("/settings/demo-notice")["demo_notice"]
     parts = path.strip("/").split("/")
     kind = parts[0]
     code = parts[1] if len(parts) > 1 else None
@@ -99,10 +126,13 @@ def page_context(request, db, path, query=None):
     elif kind in ("customers", "products", "users"):
         ctx["title"] = {"customers": "거래처 마스터", "products": "제품 마스터", "users": "사용자 관리"}[kind]
         data = read("/" + kind + ("/" + code if code else ""), query)
-        section("기본 정보" if code else "목록", data)
+        if code:
+            section("기본 정보", data)
+        else:
+            paged("목록", data)
         fields = {
             "customers": "customer_code* name* biz_reg_no erp_customer_code contact_name contact_phone approval_required",
-            "products": "product_code* name* spec unit tax_type erp_item_code pack_unit pack_size default_price",
+            "products": "product_code* name* spec unit tax_type erp_item_code pack_unit pack_size default_price ship_alone parcel_name",
             "users": "user_id* name* role password*",
         }[kind]
         if code:
@@ -115,7 +145,9 @@ def page_context(request, db, path, query=None):
             "PUT" if code else "POST",
         )
         if kind == "customers" and not code:
-            ctx["filters"] = ["missingErpMapping"]
+            ctx["filters"] = ["q", "missingErpMapping"]
+        if kind == "products" and not code:
+            ctx["filters"] = ["q", "needsReview"]
         if kind == "users" and code:
             add("비밀번호 재설정", path + "/password", "password*")
             add("계정 사용 여부 저장", path + "/status", "enabled", {"enabled": data.get("enabled")})
@@ -131,12 +163,13 @@ def page_context(request, db, path, query=None):
         link("표준 템플릿 다운로드", "/downloads/orders/upload-template")
     elif path in ("/orders/pending-shipment", "/orders/pending-invoice"):
         ctx["title"] = "출고 대기 수주" if path.endswith("pending-shipment") else "명세서 미발행 수주"
-        section("처리 대기 목록", read(path))
+        paged("처리 대기 목록", read(path))
     elif path in ("/mapping", "/mapping-queue"):
         ctx["title"] = "제품 매핑 대기"
-        rows = read("/mapping-queue")
-        section("미매핑 제품", rows)
-        section("표준 제품 목록", read("/products"))
+        ctx["filters"] = ["customer_code", "q", "product_q"]
+        rows = paged("미매핑 제품", read("/mapping-queue", query))
+        paged("표준 제품 목록", read("/products", {"q": query.get("product_q")}), "ppage")
+        ctx["notice"] = "아래 매핑 확정 양식은 이 쪽에 보이는 미매핑 제품만큼만 나옵니다. 제품코드는 표준 제품 검색으로 찾으세요."
         for row in rows:
             add(
                 "매핑 확정 · " + str(row.get("raw_product_name", "")),
@@ -160,10 +193,17 @@ def page_context(request, db, path, query=None):
                 if kind == "orders"
                 else ["customer_code", "ship_date" if kind == "ship-orders" else "invoice_date", "status"]
             )
-            section("조회 내역", read("/" + kind, query))
+            # Ten rows per page; the filters stay in the pager links and the Excel file holds every match.
+            criteria = {k: v for k, v in query.items() if k != "page"}
+            paged("조회 내역", read("/" + kind, criteria))
             if kind == "orders":
                 link("주문 업로드", "/orders/upload")
-                link("조회 결과 Excel", "/downloads/orders/export?" + str(request.query_params))
+                add(
+                    "접수 수주 일괄 확정 (제품 매핑이 끝난 수주만 확정되고 나머지는 사유와 함께 남습니다)",
+                    "/orders/confirm-bulk",
+                    "customer_code ship_due_date",
+                )
+                link("조회 결과 Excel", "/downloads/orders/export?" + urlencode(criteria))
             elif kind == "ship-orders":
                 add(
                     "확정 주문으로 출고지시 생성",
@@ -171,35 +211,52 @@ def page_context(request, db, path, query=None):
                     "ship_date* customer_code delivery_site_id ship_method product_code",
                     query,
                 )
+                # MIG-30: the day's parcel labels in the post-office layout, then the tracking-number reply.
+                if query.get("ship_date"):
+                    section("우체국 송장출력 미리보기 · " + query["ship_date"], read("/parcels/postal", {"ship_date": query["ship_date"]}))
+                    link("우체국 송장출력 양식 Excel", "/downloads/parcels/postal-file?" + urlencode({"ship_date": query["ship_date"]}))
+                ctx["parcel_upload"] = True
             else:
                 add(
                     "실출고 기준 명세서 생성",
                     "/invoices/generate",
-                    "invoice_date* customer_code split_by_delivery_site",
+                    "invoice_date* customer_code split_by_delivery_site split_by_order",
                     query,
                 )
                 link("생성 미리보기", "/invoices/preview?" + str(request.query_params))
                 add("일 마감 ERP 파일 일괄 생성", "/invoices/erp/send-batch", "invoice_date*", query)
+                if query.get("invoice_date"):
+                    link(
+                        "ERP 판매입력 Excel (일 마감 파일 생성분)",
+                        "/downloads/invoices/erp/sales-input?" + urlencode({"invoice_date": query["invoice_date"]}),
+                    )
         elif kind == "invoices" and code == "preview":
             ctx["title"] = "명세서 생성 미리보기"
-            ctx["filters"] = ["invoice_date", "customer_code", "split_by_delivery_site"]
+            ctx["filters"] = ["invoice_date", "customer_code", "split_by_delivery_site", "split_by_order"]
             if query.get("invoice_date"):
                 section("예상 명세서 · 제외 사유", read("/invoices/preview", query))
             add(
                 "미리보기 조건으로 생성",
                 "/invoices/generate",
-                "invoice_date* customer_code split_by_delivery_site",
+                "invoice_date* customer_code split_by_delivery_site split_by_order",
                 query,
             )
         else:
             base = "/" + kind + "/" + code
             data = read(base)
             ctx["title"] += " · " + code
-            section("문서 상세", data)
+            ctx["print_mode"] = kind != "orders" and len(parts) > 2 and parts[2] == "print"
+            if kind == "invoices" and not ctx["print_mode"]:
+                # A statement can hold hundreds of lines: header first, lines ten per page. Print/PDF/Excel keep all.
+                section("문서 상세", {k: v for k, v in data.items() if k != "lines"})
+                paged("품목", data.get("lines", []))
+            else:
+                section("문서 상세", data)
             if kind == "orders":
                 section("확정 전 검증", read(base + "/validate"))
                 section("상태 변경 이력", read(base + "/status-history"))
                 section("문서 추적", read(base + "/trace"))
+                section("우체국 송장번호", read(base + "/parcels"))
                 add("주문 수정", base, "delivery_address receiver_name receiver_phone ship_method note", data, "PUT")
                 add("주문 확정", base + "/confirm")
             else:
@@ -207,7 +264,6 @@ def page_context(request, db, path, query=None):
                 if kind == "invoices":
                     link("PDF 다운로드", "/downloads" + base + "/pdf")
                 link("인쇄", base + "/print")
-                ctx["print_mode"] = len(parts) > 2 and parts[2] == "print"
                 if ctx["print_mode"]:
                     ctx.update(document=data, document_kind=kind)
                     return ctx
@@ -245,6 +301,7 @@ def page_context(request, db, path, query=None):
                         add(name, base + suffix)
                     add("ERP 수동 결과 확인", base + "/erp/confirm", "success erp_invoice_no error_message")
                     link("ERP Import CSV", "/downloads" + base + "/erp/import-file")
+                    link("ERP 판매입력 Excel", "/downloads" + base + "/erp/sales-input")
                     ctx["notice"] = (
                         "ERP 연계는 파일 Import 방식입니다. ERP 반영 결과를 확인한 후 수동으로 회신을 기록하세요."
                     )
@@ -264,7 +321,18 @@ def page_context(request, db, path, query=None):
             read("/settings/supplier"),
             "PUT",
         )
-        ctx["erp_import"] = True
+        add("시연용 안내 문구 저장", "/settings/demo-notice", "demo_notice", read("/settings/demo-notice"), "PUT")
+        add(
+            "ERP Import 파일 양식 저장 (열은 '헤더=항목'을 쉼표로 구분, 비우면 기본 양식)",
+            "/settings/erp-format",
+            "erp_columns erp_encoding erp_date_format",
+            read("/settings/erp-format"),
+            "PUT",
+        )
+        from kkotsuni.services.erp import FIELDS as ERP_FIELDS
+
+        ctx["notice"] = "ERP 파일 열에 쓸 수 있는 항목: " + ", ".join(ERP_FIELDS)
+        ctx["erp_import"] = ctx["master_upload"] = True
     elif path == "/notes":
         ctx["title"] = "Note"
         ctx["notes"] = read("/notes")
@@ -272,7 +340,7 @@ def page_context(request, db, path, query=None):
     elif path == "/audit-log":
         ctx["title"] = "감사 로그"
         ctx["filters"] = ["entity_type", "entity_id", "limit"]
-        section("변경 이력", read("/audit-log", query))
+        paged("변경 이력", read("/audit-log", {k: v for k, v in query.items() if k != "page"}))
     else:
         raise HTTPException(404, "화면을 찾을 수 없습니다.")
     if getattr(request.app.state.settings, "dev_auth", False):
@@ -341,6 +409,22 @@ async def action(request: Request, db: Annotated[object, Depends(get_db)]):
             rows = json.loads(data.get("_rows", "[]"))
             indexes = {int(i) for i in data.getlist("selected")}
             payload = {"rows": [row for i, row in enumerate(rows) if i in indexes]}
+        if api == "/master-upload":
+            file = data.get("file")
+            if not file or not getattr(file, "filename", ""):
+                raise ValueError("Excel 파일을 선택해 주세요.")
+            content = await file.read(20 * 1024 * 1024 + 1)
+            if len(content) > 20 * 1024 * 1024:
+                raise ValueError("파일은 20MB 이하로 선택해 주세요.")
+            payload = {"file": content, "filename": file.filename, "apply": data.get("apply") == "true"}
+        if api == "/parcels/tracking":
+            file = data.get("file")
+            if not file or not getattr(file, "filename", ""):
+                raise ValueError("송장번호가 입력된 우체국 양식 파일을 선택해 주세요.")
+            content = await file.read(20 * 1024 * 1024 + 1)
+            if len(content) > 20 * 1024 * 1024:
+                raise ValueError("파일은 20MB 이하로 선택해 주세요.")
+            payload = {"file": content, "filename": file.filename}
         if api.startswith("/erp-sync/"):
             file = data.get("file")
             if not file or not getattr(file, "filename", ""):
@@ -356,9 +440,9 @@ async def action(request: Request, db: Annotated[object, Depends(get_db)]):
             return render(request, "dashboard.html" if ctx.get("dashboard") else ("print.html" if ctx.get("print_mode") else "page.html"), context=ctx)
         # Preserve detailed partial-success results through PRG without cookie-size limits.
         if isinstance(result, dict) and (
-            result.get("errors") or api.endswith("/generate") or api == "/orders/upload/commit"
+            result.get("errors") or api.endswith("/generate") or api in ("/orders/upload/commit", "/orders/confirm-bulk", "/master-upload", "/parcels/tracking")
         ):
-            partial = bool(result.get("errors") or result.get("excludedOrders"))
+            partial = bool(result.get("errors") or result.get("excludedOrders") or result.get("skipped"))
             cache = getattr(request.app.state, "html_results", {})
             now = time.monotonic()
             cache = {k: v for k, v in cache.items() if now - v[0] < 600}

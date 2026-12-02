@@ -14,6 +14,7 @@ from kkotsuni.app.rbac import get_user
 from kkotsuni.services.operations import OPERATIONS, Download, invoke
 
 router = APIRouter(prefix="/api")
+FILE_UPLOADS = ("/orders/upload/preview", "/master-upload", "/parcels/tracking")
 
 
 def reject_constant(value):
@@ -31,7 +32,7 @@ def endpoint(operation):
                 raise BusinessError("요청 크기 형식이 올바르지 않습니다", 400)
         data = {}
         if operation.method != "GET":
-            if operation.path == "/orders/upload/preview":
+            if operation.path in FILE_UPLOADS:
                 form = await request.form(max_part_size=21 * 1024 * 1024)
                 uploaded = form.get("file")
                 if uploaded is None or not hasattr(uploaded, "read"):
@@ -40,6 +41,8 @@ def endpoint(operation):
                     data = {"file": await uploaded.read(20 * 1024 * 1024 + 1), "filename": uploaded.filename}
                 finally:
                     await uploaded.close()
+                if operation.path == "/master-upload":
+                    data["apply"] = form.get("apply") == "true"  # preview unless explicitly asked to apply
             else:
                 raw = await request.body()
                 if len(raw) > 20 * 1024 * 1024:
@@ -82,7 +85,7 @@ def openapi_contract(op):
             }
         )
     if op.method != "GET":
-        if op.path == "/orders/upload/preview":
+        if op.path in FILE_UPLOADS:
             content = {
                 "multipart/form-data": {
                     "schema": {

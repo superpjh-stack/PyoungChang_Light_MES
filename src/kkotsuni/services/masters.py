@@ -9,10 +9,40 @@ from kkotsuni.services.common import day, number, required
 
 FIELDS = {
     "customer": ("name", "biz_reg_no", "contact_name", "contact_phone", "erp_customer_code", "approval_required"),
-    "product": ("name", "spec", "unit", "tax_type", "erp_item_code", "pack_unit", "pack_size", "default_price"),
+    "product": (
+        "name",
+        "spec",
+        "unit",
+        "tax_type",
+        "erp_item_code",
+        "pack_unit",
+        "pack_size",
+        "default_price",
+        "ship_alone",
+        "parcel_name",
+    ),
     "app_user": ("name", "role"),
 }
 KEYS = {"customer": "customer_code", "product": "product_code", "app_user": "user_id"}
+
+
+def listing(db, table, query):
+    """Master list with an optional text search; table and column names are fixed here, values are bound."""
+    key = KEYS[table]
+    conditions, params = [], []
+    if query.get("q"):
+        columns = ("customer_code", "name") if table == "customer" else ("product_code", "name", "spec")
+        term = "%" + str(query["q"]).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        conditions.append("(" + " OR ".join(f"{c} ILIKE %s" for c in columns) + ")")
+        params += [term] * len(columns)
+    if table == "customer" and query.get("missingErpMapping") == "true":
+        conditions.append("(erp_customer_code IS NULL OR erp_customer_code='')")
+    if table == "product" and query.get("needsReview") == "true":
+        conditions.append("(tax_review_required OR default_price IS NULL)")
+    return db.q(
+        f"SELECT * FROM {table}" + (" WHERE " + " AND ".join(conditions) if conditions else "") + f" ORDER BY {key}",
+        params,
+    )
 
 
 def boolean(value):
@@ -40,6 +70,8 @@ def save(db, table, data, code=None):
     if table == "customer" and "approval_required" in values:
         values["approval_required"] = boolean(values["approval_required"])
     if table == "product":
+        if "ship_alone" in values:
+            values["ship_alone"] = bool(boolean(values["ship_alone"]))
         for k in ("pack_size", "default_price"):
             if k in values and values[k] not in (None, ""):
                 values[k] = number(values[k], k, positive=k == "pack_size")

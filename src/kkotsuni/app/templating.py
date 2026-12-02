@@ -178,6 +178,19 @@ LABELS.update(
         "erp_sent_at": "ERP 전송일시",
         "issued_at": "발행일시",
         "validCount": "정상 행 수",
+        "confirmedCount": "확정 건수",
+        "q": "검색어 (코드·이름)",
+        "product_q": "표준 제품 검색",
+        "needsReview": "과세구분·기본단가 확인 필요만",
+        "split_by_order": "수주별 분리 (택배 수주는 항상 1건당 1장)",
+        "erp_columns": "ERP 파일 열",
+        "erp_encoding": "문자 인코딩",
+        "erp_date_format": "날짜 형식",
+        "sheet": "시트",
+        "sheets": "시트별 결과",
+        "unchangedCount": "변경 없음",
+        "applied": "반영 여부",
+        "demo_notice": "시연용 안내 문구 (비우면 안내가 사라집니다)",
         "errorCount": "오류 행 수",
         "rowNumber": "행 번호",
         "values": "주문 내역",
@@ -196,9 +209,19 @@ LABELS.update(
         "supplier_phone": "전화번호",
         "customer_contact_name": "거래처 담당자",
         "customer_contact_phone": "거래처 담당자 연락처",
+        "ship_alone": "단독 포장 (택배 1개당 송장 1장, 합배송 안 함)",
+        "receiver_phone2": "수령인 연락처2",
+        "parcel_name": "택배 품명 (우체국 송장에 쓰는 이름, 비우면 제품명)",
+        "tracking_no": "운송장번호",
+        "label_text": "송장 품명",
+        "registered": "새로 연결한 송장 수",
+        "alreadyRegistered": "이미 연결된 송장 수",
+        "skipped": "건너뛴 행",
+        "linkedOrders": "연결된 주문",
+        "row": "행",
     }
 )
-YES_NO_KEYS = {"approval_required", "is_default", "tax_review_required", "split_by_delivery_site", "password_set", "enabled"}
+YES_NO_KEYS = {"approval_required", "is_default", "tax_review_required", "split_by_delivery_site", "split_by_order", "password_set", "enabled", "ship_alone"}
 VALUE_LABELS = {
     "price_source": {"ORDER": "주문 단가", "CUSTOMER_PRICE": "거래처 단가", "DEFAULT": "기본단가"},
 }
