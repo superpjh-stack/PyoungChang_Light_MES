@@ -363,3 +363,11 @@
 - 적용(운영 app 컨테이너에서 invoke, dry-run 확인 후 적용): 거래처 6곳 신규(ERP 코드 포함), 기존 3곳 ERP 코드 입력, 제품 30개 기본 단가·택배 품명, 단독 포장 1개(S-KK-0012-B20), 제품 별칭 601건. 작업노트 「현행 양식 마스터 이관」 기록.
 - 옮기지 않음: 시연용 가정 단가 230개, 공급자 정보 자리표시값·결재 기준액(system_setting), 시연 진행 데이터(명세서 354건·주문 상태·시연 계정·감사로그), 2번 발주서 6건 주문.
 - 확인: 운영 주문 RECEIVED 220 / SHIPPED 356, 출고지시·실적 그대로, `/api/health` ok. 거래처·제품 수정은 기존 동작상 감사로그를 남기지 않아 작업노트로 기록함.
+
+## 2026-12-03 — 운영 배포 62b639a (사용자 요청)
+
+- 내용: 거래처별 송장 회신 Excel(MIG-32)과 문서. DB 변경 없음(마이그레이션은 006 그대로).
+- VPS `/opt/pyoungchang-light-mes-releases/62b639a`(git archive), `.env`·`compose.hostinger.yml`은 9043a0a에서 복사(이미지 태그만 변경). 이미지 `kkotsuni-mes:62b639a` 빌드.
+- 백업 `/opt/pyoungchang-light-mes-backups/kkotsuni_db_before_62b639a_20261203_003712.dump` 후 앱 컨테이너만 교체, 게이트웨이 nginx reload.
+- 확인: 앱 healthy, `/api/health` ok, `/login` 200, 미로그인 `/ship-orders` 303, 미로그인 `/api/parcels/reply-file` 401(경로 존재), 앱 로그 오류 없음.
+- 되돌리기: 9043a0a 폴더에서 `docker compose -p pyoungchang-light-mes-v2 -f compose.hostinger.yml up -d --no-deps app` 후 gateway `nginx -s reload`.
