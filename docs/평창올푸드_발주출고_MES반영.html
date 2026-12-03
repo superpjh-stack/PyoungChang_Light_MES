@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>발주·출고 업무 MES 반영표</title>
+<title>평창올푸드 발주출고거래명세시스템</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@500;700&family=Noto+Sans+KR:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -51,6 +51,11 @@ code, .mono { font-family: var(--font-mono); font-size: .86em }
 .eyebrow { font-size: .78rem; letter-spacing: .08em; color: var(--muted); font-weight: 500 }
 .lede { color: var(--muted); max-width: 68ch }
 header { display: grid; gap: 12px }
+.topline { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px }
+.docmeta { display: flex; gap: 14px; margin: 0; font-size: .82rem; color: var(--muted); font-variant-numeric: tabular-nums }
+.docmeta div { display: flex; gap: 6px }
+.docmeta dt { font-weight: 500 }
+.docmeta dd { margin: 0; color: var(--fg); font-family: var(--font-mono) }
 
 /* summary strip */
 .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px }
@@ -114,9 +119,13 @@ footer { color: var(--muted); font-size: .82rem; border-top: 1px solid var(--lin
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow">평창올푸드 · 발주·출고 업무분석 반영 (MIG-30 · MIG-31)</div>
-    <h1>현행 발주·출고 9단계가 MES에서 어떻게 바뀌었나</h1>
-    <p class="lede">업무분석 PPT의 현행 작업 순서를 그대로 놓고, 각 단계를 MES의 어느 화면이 대신하는지 적었습니다. 복사·붙여넣기 단계는 MES가 원본 발주서를 직접 읽으면서 없어졌고, 엑셀 수식(「4.참조」 VLOOKUP)이 하던 일은 거래처·제품 마스터와 제품 별칭이 맡습니다.</p>
+    <div class="topline">
+      <div class="eyebrow">평창올푸드 · 발주·출고 업무분석 반영 (MIG-30 · MIG-31 · MIG-32)</div>
+      <dl class="docmeta"><div><dt>작성일</dt><dd>2026-12-03</dd></div><div><dt>버전</dt><dd>v1.0</dd></div></dl>
+    </div>
+    <h1>평창올푸드 발주출고거래명세시스템</h1>
+    <h2>현행 발주·출고 9단계가 MES에서 어떻게 바뀌었나</h2>
+    <p class="lede">현업 요청사항을 엑셀로 받아 프로세스를 정리하고, 그 업무분석 PPT를 바탕으로 현행 작업 순서를 그대로 놓은 뒤 각 단계를 New MES의 어느 화면이 대신하는지 적었습니다. 복사·붙여넣기 단계는 New MES가 원본 발주서를 직접 읽으면서 없어졌고, 엑셀 수식(「4.참조」 VLOOKUP)이 하던 일은 거래처·제품 마스터와 제품 별칭이 맡습니다.</p>
   </header>
 
   <section class="summary" aria-label="요약">
