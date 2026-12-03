@@ -250,3 +250,72 @@ def for_order(db, order_no):
         "SELECT tracking_no, ship_date, label_text, registered_by, created_at FROM order_parcel WHERE order_no=%s ORDER BY id",
         (order_no,),
     )
+
+
+# ---- per-customer reply (송장회신) ----------------------------------------------------------
+# The common order form (1번 업체발주서) leaves column A '송장번호(공란)' for the company to fill. The reply
+# goes back to each customer in that same layout: one row per order line, as the customer wrote it, with
+# the tracking numbers of its order. Several boxes for one order are joined with ', '.
+
+REPLY_HEADERS = ["송장번호", "업체명", "출고일", "수취인명", "수취인 전화번호", "수취인 전화번호2", "주소", "품명", "수량",
+                 "배송메세지", "규격", "포장재"]
+
+
+def reply_lines(db, ship_date, customer_code=None):
+    ship_date = day(ship_date, "출고일")
+    return db.q(
+        """SELECT c.customer_code, c.name AS customer_name, o.order_no, o.receiver_name, o.receiver_phone,
+                  o.receiver_phone2, o.delivery_address, o.note, l.line_no, l.raw_product_name, l.spec, l.quantity,
+                  (SELECT string_agg(DISTINCT p.tracking_no, ', ') FROM order_parcel p
+                    WHERE p.order_no=o.order_no AND p.ship_date=%(day)s) AS tracking
+           FROM order_hdr o
+           JOIN customer c ON c.customer_code=o.customer_code
+           JOIN order_dtl l ON l.order_no=o.order_no
+           WHERE o.ship_method='택배' AND o.status = ANY(%(statuses)s)
+             AND (%(customer)s::text IS NULL OR o.customer_code=%(customer)s)
+             AND EXISTS (SELECT 1 FROM ship_order s
+                         JOIN ship_order_dtl d ON d.ship_order_no=s.ship_order_no
+                         JOIN ship_order_src src ON src.ship_order_dtl_id=d.ship_order_dtl_id
+                         WHERE s.ship_date=%(day)s AND src.order_no=o.order_no AND src.order_line_no=l.line_no)
+           ORDER BY c.name, o.order_no, l.line_no""",
+        {"day": ship_date, "statuses": list(SHIPPED_STATUSES), "customer": customer_code or None},
+    )
+
+
+def replies(db, ship_date):
+    """Per customer: how many lines of the day's parcel orders already carry a tracking number."""
+    summary = OrderedDict()
+    for line in reply_lines(db, ship_date):
+        row = summary.setdefault(line["customer_code"], {
+            "customer_code": line["customer_code"], "업체": line["customer_name"], "orders": set(),
+            "줄": 0, "송장번호 있음": 0, "송장번호 없음": 0})
+        row["orders"].add(line["order_no"])
+        row["줄"] += 1
+        row["송장번호 있음" if line["tracking"] else "송장번호 없음"] += 1
+    return [{**{k: v for k, v in r.items() if k != "orders"}, "수주": len(r["orders"])} for r in summary.values()]
+
+
+def reply_workbook(db, ship_date, customer_code):
+    from kkotsuni.integrations.excel import workbook
+
+    rows = reply_lines(db, ship_date, customer_code)
+    if not rows:
+        raise BusinessError("이 출고일에 이 거래처의 출고지시된 택배 수주가 없습니다", 404)
+    values = [
+        [
+            r["tracking"] or "",
+            r["customer_name"],
+            day(ship_date, "출고일"),
+            r["receiver_name"] or "",
+            r["receiver_phone"] or "",
+            r["receiver_phone2"] or "",
+            r["delivery_address"] or "",
+            r["raw_product_name"] or "",
+            quantity_text(r["quantity"]),
+            delivery_message(r["note"]),
+            r["spec"] or "",
+            "",
+        ]
+        for r in rows
+    ]
+    return rows[0]["customer_name"], workbook(REPLY_HEADERS, values, "발주서")

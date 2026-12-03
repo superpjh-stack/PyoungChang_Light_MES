@@ -215,6 +215,12 @@ def page_context(request, db, path, query=None):
                 if query.get("ship_date"):
                     section("우체국 송장출력 미리보기 · " + query["ship_date"], read("/parcels/postal", {"ship_date": query["ship_date"]}))
                     link("우체국 송장출력 양식 Excel", "/downloads/parcels/postal-file?" + urlencode({"ship_date": query["ship_date"]}))
+                    # 송장회신: each customer gets its own order form back with column A (송장번호) filled.
+                    replies = read("/parcels/replies", {"ship_date": query["ship_date"]})
+                    section("거래처별 송장 회신 · " + query["ship_date"], replies)
+                    for r in replies:
+                        params = {"ship_date": query["ship_date"], "customer_code": r["customer_code"]}
+                        link(f"송장 회신 Excel · {r['업체']}", "/downloads/parcels/reply-file?" + urlencode(params))
                 ctx["parcel_upload"] = True
             else:
                 add(

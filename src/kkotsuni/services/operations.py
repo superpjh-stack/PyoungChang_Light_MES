@@ -539,6 +539,20 @@ def parcel_tracking(db, data, query, user):
     return result
 
 
+@operation("GET", "/parcels/replies")
+def parcel_replies(db, data, query, user):
+    required(query, "ship_date")
+    return parcels.replies(db, query["ship_date"])
+
+
+@operation("GET", "/parcels/reply-file")
+def parcel_reply_file(db, data, query, user):
+    required(query, "ship_date", "customer_code")
+    name, content = parcels.reply_workbook(db, query["ship_date"], query["customer_code"])
+    safe = re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("_") or query["customer_code"]
+    return xlsx(content, f"송장회신_{safe}_{query['ship_date']}.xlsx")
+
+
 @operation("GET", "/orders/{no}/parcels")
 def order_parcels(db, data, query, user, no):
     repo.require(db, "order_hdr", "order_no", no, "주문")

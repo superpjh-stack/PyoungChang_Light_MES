@@ -6,6 +6,7 @@ Recipients here are fictitious.
 """
 
 from io import BytesIO
+from urllib.parse import unquote
 
 from openpyxl import Workbook, load_workbook
 
@@ -130,8 +131,29 @@ def test_postal_file_and_tracking_reply(client):
     merged_order = next(n for n, v in per_order.items() if any("+" in (p["label_text"] or "") for p in v))
     assert len(ok(client.get(f"/api/orders/{merged_order}"))["lines"]) == 2
 
+    # 송장회신: each customer's order form comes back with column A filled, one row per order line.
+    summary = {r["업체"]: r for r in ok(client.get("/api/parcels/replies", params={"ship_date": DAY}))}
+    assert summary["이어온"]["줄"] == 3 and summary["이어온"]["송장번호 있음"] == 3 and summary["이어온"]["수주"] == 2
+    response = client.get("/api/parcels/reply-file", params={"ship_date": DAY, "customer_code": "C-EO"})
+    assert response.status_code == 200, response.text
+    assert unquote(response.headers["content-disposition"]).endswith("송장회신_이어온_2026-12-19.xlsx")
+    reply = load_workbook(BytesIO(response.content))["발주서"]
+    assert [c.value for c in reply[1]] == ["송장번호", "업체명", "출고일", "수취인명", "수취인 전화번호", "수취인 전화번호2", "주소",
+                                         "품명", "수량", "배송메세지", "규격", "포장재"]
+    lines = [[c.value for c in row] for row in reply.iter_rows(min_row=2)]
+    assert [(r[0], r[3], r[7], r[8]) for r in lines] == [
+        ("6000000003, 6000000004", "가수령", "[예약판매]가을 고랭지 햇배추 절임 김장배추 20kg", 2),
+        ("6000000005", "나수령", "파김치 1.2kg", 1),
+        ("6000000005", "나수령", "고랭지 황태김치 2.5kg", 1),
+    ]
+    assert lines[0][9] == "발송 예정일: 2026-11-19" and {r[1] for r in lines} == {"이어온"}
+    hanwha = load_workbook(BytesIO(client.get("/api/parcels/reply-file", params={"ship_date": DAY, "customer_code": "C-HW"}).content))
+    assert [c.value for c in hanwha["발주서"]["A"]][1:] == ["6000000006, 6000000007"]
+    assert client.get("/api/parcels/reply-file", params={"ship_date": "2026-12-20", "customer_code": "C-EO"}).status_code == 404
+
     page = client.get("/ship-orders", params={"ship_date": DAY})
     assert "우체국 송장출력 양식 Excel" in page.text and "송장번호 연결" in page.text
+    assert "거래처별 송장 회신" in page.text and "송장 회신 Excel · 이어온" in page.text
 
 
 def test_erp_sales_input_file_matches_the_company_sheet(client):

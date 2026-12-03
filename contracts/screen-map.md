@@ -18,8 +18,9 @@
 | /invoices/{invoiceNo}/print | 거래명세서 A4 인쇄 | R1-F-08 |
 | /ship-orders/{shipOrderNo}/request-form.pdf | 출고요청서(택배취합) 원본 양식 PDF 다운로드 | R1-F-06 |
 | /downloads/invoices/{invoiceNo}/pdf | 거래명세서 PDF 다운로드(상세·인쇄 화면의 [PDF 다운로드]) | R1-F-08 |
-| /ship-orders?ship_date= | 그날 우체국 송장출력 미리보기·양식 Excel(합배송 반영)·송장번호 회신 파일 올리기 | MIG-30 |
+| /ship-orders?ship_date= | 그날 우체국 송장출력 미리보기·양식 Excel(합배송 반영)·송장번호 회신 파일 올리기·거래처별 송장 회신 | MIG-30/32 |
 | /downloads/parcels/postal-file?ship_date= | 우체국 송장출력 양식(14열) Excel | MIG-30 |
+| /downloads/parcels/reply-file?ship_date=&customer_code= | 거래처별 송장 회신 Excel(1번 발주서 12열, A열 송장번호). 출고 관리에 거래처별 현황·링크 | MIG-32 |
 | /downloads/invoices/erp/sales-input?invoice_date= | 그날 전송중 명세서의 ERP 판매입력(「1.파일입력」) Excel. 명세서 상세에도 1장용 링크 | MIG-30 |
 | /customers | 거래처 목록(검색)·등록·ERP 미매핑 | R1-F-04 |
 | /customers/{customerCode} | 거래처 수정·납품처·단가 | R1-F-04 |
